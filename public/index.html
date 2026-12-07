@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lanchonete do Zé</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: Arial, sans-serif; margin: 0; background: #fff8ee; color: #333; }
+  header { background: #d62828; color: white; padding: 15px 20px; }
+  header h1 { margin: 0; font-size: 24px; }
+  header p { margin: 4px 0 0; font-size: 13px; }
+  nav { background: #f77f00; padding: 8px 20px; }
+  nav button { background: none; border: none; color: white; font-size: 14px; font-weight: bold; margin-right: 15px; cursor: pointer; }
+  nav button.ativo { text-decoration: underline; }
+  .layout { display: flex; gap: 15px; max-width: 1100px; margin: 15px auto; padding: 0 10px; }
+  .principal { flex: 1; }
+  .lateral { width: 280px; background: white; border: 1px solid #ddd; padding: 12px; align-self: flex-start; }
+  .aba { display: none; }
+  .aba.ativa { display: block; }
+  h2 { font-size: 18px; margin: 15px 0 8px; }
+  .grade { display: flex; flex-wrap: wrap; gap: 10px; }
+  .card { background: white; border: 1px solid #ddd; width: 170px; padding: 10px; text-align: center; }
+  .card .emoji { font-size: 44px; }
+  .card h3 { font-size: 14px; margin: 6px 0; }
+  .card .preco { font-weight: bold; margin-bottom: 8px; }
+  button.verde { background: #2a9d8f; color: white; border: none; padding: 7px 10px; cursor: pointer; width: 100%; }
+  button.vermelho { background: #d62828; color: white; border: none; padding: 4px 8px; cursor: pointer; font-size: 12px; }
+  .linha { display: flex; justify-content: space-between; align-items: center; font-size: 14px; padding: 5px 0; border-bottom: 1px solid #eee; }
+  input, select { padding: 7px; margin: 4px 0; width: 100%; font-size: 14px; }
+  #msg { min-height: 18px; font-size: 13px; color: #2a9d8f; margin: 8px 0; }
+  .pedido { background: white; border: 1px solid #ddd; padding: 10px; margin-bottom: 8px; font-size: 14px; }
+  .status { font-weight: bold; color: #f77f00; }
+  .erro { color: #d62828; }
+  @media (max-width: 700px) { .layout { flex-direction: column; } .lateral { width: 100%; } .card { width: 46%; } }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🍔 Lanchonete do Zé</h1>
+  <p>Faça seu pedido online</p>
+</header>
+
+<nav>
+  <button id="b-cardapio" class="ativo" onclick="trocarAba('cardapio')">Cardápio</button>
+  <button id="b-pedidos" onclick="trocarAba('pedidos')">Pedidos</button>
+  <button id="b-admin" onclick="trocarAba('admin')">Cadastrar produto</button>
+</nav>
+
+<div class="layout">
+  <div class="principal">
+    <div id="msg"></div>
+
+    <div id="aba-cardapio" class="aba ativa">
+      <div id="cardapio"></div>
+    </div>
+
+    <div id="aba-pedidos" class="aba">
+      <h2>Pedidos recebidos</h2>
+      <div id="listaPedidos"></div>
+    </div>
+
+    <div id="aba-admin" class="aba">
+      <h2>Novo produto</h2>
+      <div style="max-width:320px">
+        <input id="n-nome" placeholder="Nome">
+        <input id="n-preco" type="number" step="0.01" placeholder="Preço (ex: 12.50)">
+        <select id="n-cat">
+          <option>Lanches</option>
+          <option>Porções</option>
+          <option>Bebidas</option>
+          <option>Sobremesas</option>
+        </select>
+        <input id="n-emoji" placeholder="Emoji (ex: 🍕)">
+        <button class="verde" onclick="cadastrarProduto()">Salvar no banco</button>
+      </div>
+      <h2>Produtos cadastrados</h2>
+      <div id="listaAdmin"></div>
+    </div>
+  </div>
+
+  <div class="lateral">
+    <h2 style="margin-top:0">🛒 Seu pedido</h2>
+    <div id="carrinho"></div>
+    <p><b>Total: R$ <span id="total">0,00</span></b></p>
+    <input id="cliente" placeholder="Seu nome">
+    <button class="verde" onclick="enviarPedido()">Enviar pedido</button>
+  </div>
+</div>
+
+<script>
+var produtos = [];
+var carrinho = []; // { id, nome, preco, qtd }
+
+function esc(t) {
+  var d = document.createElement('div');
+  d.textContent = t;
+  return d.innerHTML;
+}
+
+function real(v) {
+  return Number(v).toFixed(2).replace('.', ',');
+}
+
+function mensagem(texto, erro) {
+  var m = document.getElementById('msg');
+  m.className = erro ? 'erro' : '';
+  m.textContent = texto;
+  setTimeout(function () { m.textContent = ''; }, 3500);
+}
+
+function trocarAba(nome) {
+  ['cardapio', 'pedidos', 'admin'].forEach(function (a) {
+    document.getElementById('aba-' + a).classList.toggle('ativa', a == nome);
+    document.getElementById('b-' + a).classList.toggle('ativo', a == nome);
+  });
+  if (nome == 'pedidos') carregarPedidos();
+}
+
+// ---------- PRODUTOS ----------
+
+async function carregarProdutos() {
+  try {
+    var resp = await fetch('/api/produtos');
+    produtos = await resp.json();
+    mostrarCardapio();
+    mostrarAdmin();
+  } catch (e) {
+    mensagem('Não foi possível carregar o cardápio. O servidor está rodando?', true);
+  }
+}
+
+function mostrarCardapio() {
+  var cats = [];
+  produtos.forEach(function (p) { if (cats.indexOf(p.categoria) == -1) cats.push(p.categoria); });
+
+  var html = '';
+  if (produtos.length == 0) html = '<p>Nenhum produto. Rode <b>npm run seed</b> ou cadastre um.</p>';
+
+  cats.forEach(function (cat) {
+    html += '<h2>' + esc(cat) + '</h2><div class="grade">';
+    produtos.filter(function (p) { return p.categoria == cat; }).forEach(function (p) {
+      html += '<div class="card">';
+      html += '<div class="emoji">' + esc(p.emoji) + '</div>';
+      html += '<h3>' + esc(p.nome) + '</h3>';
+      html += '<div class="preco">R$ ' + real(p.preco) + '</div>';
+      html += '<button class="verde" onclick="adicionar(\'' + p._id + '\')">Adicionar</button>';
+      html += '</div>';
+    });
+    html += '</div>';
+  });
+  document.getElementById('cardapio').innerHTML = html;
+}
+
+function mostrarAdmin() {
+  var html = '';
+  produtos.forEach(function (p) {
+    html += '<div class="linha"><span>' + esc(p.emoji) + ' ' + esc(p.nome) + ' - R$ ' + real(p.preco) + '</span>';
+    html += '<button class="vermelho" onclick="removerProduto(\'' + p._id + '\')">Excluir</button></div>';
+  });
+  document.getElementById('listaAdmin').innerHTML = html;
+}
+
+async function cadastrarProduto() {
+  var corpo = {
+    nome: document.getElementById('n-nome').value,
+    preco: parseFloat(document.getElementById('n-preco').value),
+    categoria: document.getElementById('n-cat').value,
+    emoji: document.getElementById('n-emoji').value || '🍽️'
+  };
+  var resp = await fetch('/api/produtos', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(corpo)
+  });
+  if (resp.ok) {
+    mensagem('Produto salvo no MongoDB!');
+    document.getElementById('n-nome').value = '';
+    document.getElementById('n-preco').value = '';
+    document.getElementById('n-emoji').value = '';
+    carregarProdutos();
+  } else {
+    var dados = await resp.json();
+    mensagem(dados.erro, true);
+  }
+}
+
+async function removerProduto(id) {
+  await fetch('/api/produtos/' + id, { method: 'DELETE' });
+  carrinho = carrinho.filter(function (i) { return i.id != id; });
+  mostrarCarrinho();
+  carregarProdutos();
+}
+
+// ---------- CARRINHO ----------
+
+function adicionar(id) {
+  var p = produtos.find(function (x) { return x._id == id; });
+  var existente = carrinho.find(function (i) { return i.id == id; });
+  if (existente) existente.qtd++;
+  else carrinho.push({ id: id, nome: p.nome, preco: p.preco, qtd: 1 });
+  mostrarCarrinho();
+}
+
+function mudarQtd(id, delta) {
+  var item = carrinho.find(function (i) { return i.id == id; });
+  item.qtd += delta;
+  if (item.qtd <= 0) carrinho = carrinho.filter(function (i) { return i.id != id; });
+  mostrarCarrinho();
+}
+
+function mostrarCarrinho() {
+  var html = '';
+  var total = 0;
+  carrinho.forEach(function (i) {
+    total += i.preco * i.qtd;
+    html += '<div class="linha"><span>' + esc(i.nome) + '</span><span>';
+    html += '<button class="vermelho" onclick="mudarQtd(\'' + i.id + '\',-1)">-</button> ' + i.qtd + ' ';
+    html += '<button class="vermelho" onclick="mudarQtd(\'' + i.id + '\',1)">+</button></span></div>';
+  });
+  if (carrinho.length == 0) html = '<p style="font-size:13px">Nenhum item ainda.</p>';
+  document.getElementById('carrinho').innerHTML = html;
+  document.getElementById('total').textContent = real(total);
+}
+
+// ---------- PEDIDOS ----------
+
+async function enviarPedido() {
+  var cliente = document.getElementById('cliente').value.trim();
+  if (!cliente) { mensagem('Digite seu nome.', true); return; }
+  if (carrinho.length == 0) { mensagem('Adicione itens ao pedido.', true); return; }
+
+  var corpo = {
+    cliente: cliente,
+    itens: carrinho.map(function (i) { return { id: i.id, qtd: i.qtd }; })
+  };
+  var resp = await fetch('/api/pedidos', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(corpo)
+  });
+  var dados = await resp.json();
+  if (resp.ok) {
+    mensagem('Pedido enviado! Total: R$ ' + real(dados.total));
+    carrinho = [];
+    mostrarCarrinho();
+  } else {
+    mensagem(dados.erro, true);
+  }
+}
+
+async function carregarPedidos() {
+  var resp = await fetch('/api/pedidos');
+  var pedidos = await resp.json();
+  var html = '';
+  if (pedidos.length == 0) html = '<p>Nenhum pedido ainda.</p>';
+
+  pedidos.forEach(function (p) {
+    var itens = p.itens.map(function (i) { return i.qtd + 'x ' + esc(i.nome); }).join(', ');
+    var data = new Date(p.criadoEm).toLocaleString('pt-BR');
+    html += '<div class="pedido">';
+    html += '<b>' + esc(p.cliente) + '</b> - ' + data + '<br>';
+    html += itens + '<br>';
+    html += 'Total: R$ ' + real(p.total) + ' | Status: <span class="status">' + esc(p.status) + '</span><br><br>';
+    html += '<button class="verde" style="width:auto" onclick="mudarStatus(\'' + p._id + '\',\'Preparando\')">Preparando</button> ';
+    html += '<button class="verde" style="width:auto" onclick="mudarStatus(\'' + p._id + '\',\'Pronto\')">Pronto</button>';
+    html += '</div>';
+  });
+  document.getElementById('listaPedidos').innerHTML = html;
+}
+
+async function mudarStatus(id, status) {
+  await fetch('/api/pedidos/' + id, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status: status })
+  });
+  carregarPedidos();
+}
+
+carregarProdutos();
+mostrarCarrinho();
+</script>
+</body>
+</html>
